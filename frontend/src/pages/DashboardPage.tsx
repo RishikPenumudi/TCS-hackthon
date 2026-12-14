@@ -27,7 +27,7 @@ import {
   YAxis,
 } from 'recharts';
 import { api } from '../services/api';
-import { Badge, Card, ErrorBanner, InfoBanner, KpiCard, LoadingState, ProvenanceTag, fmtCurrency, fmtNum } from '../components/ui';
+import { Badge, Card, ErrorBanner, InfoBanner, KpiCard, LoadingState, ProvenanceTag, fmtCurrency, fmtCurrencyPrecise, fmtInrAxis, fmtNum } from '../components/ui';
 import type { DashboardSummary, ModuleKey } from '../types';
 
 const COLORS = ['#4f46e5', '#0ea5e9', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#64748b', '#ef4444'];
@@ -67,9 +67,9 @@ export const DashboardPage: React.FC<{
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Executive Retail Intelligence</h1>
+          <h1 className="text-2xl font-bold text-slate-900">Executive Retail Intelligence (India)</h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            Real-time alignment across customer demand, inventory availability, margins, and active promotions.
+            INR financial performance, South Indian regional demand, inventory availability, and festival promotion alignment.
           </p>
         </div>
         <div className="flex items-center gap-2.5">
@@ -103,9 +103,9 @@ export const DashboardPage: React.FC<{
       {/* 8 KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <KpiCard
-          title="Total Revenue"
+          title="Total Revenue (INR)"
           value={fmtCurrency(kpis.total_revenue)}
-          subtitle={`AOV: £${kpis.average_order_value.toFixed(2)}`}
+          subtitle={`AOV: ${fmtCurrencyPrecise(kpis.average_order_value)}`}
           icon={<DollarSign className="w-5 h-5" />}
           accent="indigo"
         />
@@ -140,7 +140,7 @@ export const DashboardPage: React.FC<{
         <KpiCard
           title="Catalog Products"
           value={fmtNum(kpis.total_products)}
-          subtitle="UCI + Showcase SKUs"
+          subtitle="Indian FMCG, Electronics & Apparel"
           icon={<Package className="w-5 h-5" />}
           accent="slate"
         />
@@ -165,10 +165,10 @@ export const DashboardPage: React.FC<{
         <Card className="p-5 lg:col-span-2">
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h2 className="text-sm font-semibold text-slate-900">Monthly Revenue & Order Trend</h2>
-              <p className="text-xs text-slate-500">Aggregated transaction revenue across retail channels</p>
+              <h2 className="text-sm font-semibold text-slate-900">Monthly Revenue & Festival Seasonality (INR)</h2>
+              <p className="text-xs text-slate-500">Transaction revenue across South Indian retail hubs</p>
             </div>
-            <ProvenanceTag source="real_uci" />
+            <ProvenanceTag source="synthetic_india_sim" />
           </div>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
@@ -181,7 +181,7 @@ export const DashboardPage: React.FC<{
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                 <XAxis dataKey="month" tick={{ fontSize: 11, fill: '#64748b' }} />
-                <YAxis tick={{ fontSize: 11, fill: '#64748b' }} tickFormatter={(v) => `£${Math.round(v / 1000)}k`} />
+                <YAxis tick={{ fontSize: 11, fill: '#64748b' }} tickFormatter={fmtInrAxis} />
                 <Tooltip formatter={(v: any) => fmtCurrency(Number(v))} />
                 <Area type="monotone" dataKey="revenue" stroke="#4f46e5" strokeWidth={2} fill="url(#revGrad)" />
               </AreaChart>
@@ -243,8 +243,8 @@ export const DashboardPage: React.FC<{
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data.sales_by_category} layout="vertical" margin={{ left: 20 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                <XAxis type="number" tick={{ fontSize: 11 }} tickFormatter={(v) => `£${Math.round(v / 1000)}k`} />
-                <YAxis type="category" dataKey="category" width={130} tick={{ fontSize: 11 }} />
+                <XAxis type="number" tick={{ fontSize: 11 }} tickFormatter={fmtInrAxis} />
+                <YAxis type="category" dataKey="category" width={150} tick={{ fontSize: 11 }} />
                 <Tooltip formatter={(v: any) => fmtCurrency(Number(v))} />
                 <Bar dataKey="revenue" fill="#4f46e5" radius={[0, 4, 4, 0]} />
               </BarChart>

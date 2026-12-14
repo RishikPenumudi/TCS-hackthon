@@ -1,19 +1,41 @@
 import React from 'react';
 import { AlertCircle, CheckCircle2, Info, ShieldAlert } from 'lucide-react';
 
+const inrWholeFormatter = new Intl.NumberFormat('en-IN', {
+  style: 'currency',
+  currency: 'INR',
+  maximumFractionDigits: 0,
+});
+
+const inrPreciseFormatter = new Intl.NumberFormat('en-IN', {
+  style: 'currency',
+  currency: 'INR',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+const indianNumFormatter = new Intl.NumberFormat('en-IN');
+
 export const fmtCurrency = (val: number | null | undefined) => {
   if (val === null || val === undefined || Number.isNaN(val)) return '—';
-  return new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP', maximumFractionDigits: 0 }).format(val);
+  return inrWholeFormatter.format(val);
 };
 
 export const fmtCurrencyPrecise = (val: number | null | undefined) => {
   if (val === null || val === undefined || Number.isNaN(val)) return '—';
-  return new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(val);
+  return inrPreciseFormatter.format(val);
+};
+
+export const fmtInrAxis = (val: number) => {
+  if (Math.abs(val) >= 10000000) return `₹${(val / 10000000).toFixed(1)}Cr`;
+  if (Math.abs(val) >= 100000) return `₹${(val / 100000).toFixed(1)}L`;
+  if (Math.abs(val) >= 1000) return `₹${Math.round(val / 1000)}k`;
+  return `₹${Math.round(val)}`;
 };
 
 export const fmtNum = (val: number | null | undefined) => {
   if (val === null || val === undefined || Number.isNaN(val)) return '—';
-  return new Intl.NumberFormat('en-US').format(Math.round(val));
+  return indianNumFormatter.format(Math.round(val));
 };
 
 export const Card: React.FC<{ children: React.ReactNode; className?: string }> = ({ children, className = '' }) => (
@@ -67,13 +89,16 @@ export const Badge: React.FC<{
 
 export const ProvenanceTag: React.FC<{ source: string }> = ({ source }) => {
   if (source === 'real_uci' || source === 'real_uci_mined' || source === 'real_historical_plus_fit') {
-    return <Badge label="Real UCI Data" tone="emerald" />;
+    return <Badge label="Real Historical" tone="emerald" />;
   }
   if (source === 'ai_modeled' || source === 'modeled_forecast') {
     return <Badge label="AI Modeled" tone="indigo" />;
   }
   if (source === 'uploaded_csv') {
     return <Badge label="Uploaded CSV" tone="purple" />;
+  }
+  if (source === 'synthetic_india_sim' || source === 'synthetic_india_mined') {
+    return <Badge label="Simulated India Data" tone="amber" />;
   }
   return <Badge label="Simulated Ops Data" tone="amber" />;
 };

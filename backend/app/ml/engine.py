@@ -171,11 +171,7 @@ def run_affinity_mining(max_rules: int = 120) -> int:
             for r in conn.execute("SELECT product_id FROM products ORDER BY total_units_sold DESC LIMIT 260").fetchall()
         }
 
-        rows = conn.execute(
-            "SELECT invoice_no, product_id FROM transactions WHERE data_source = 'real_uci'"
-        ).fetchall()
-        if not rows:
-            rows = conn.execute("SELECT invoice_no, product_id FROM transactions").fetchall()
+        rows = conn.execute("SELECT invoice_no, product_id FROM transactions").fetchall()
 
         baskets: Dict[str, set] = defaultdict(set)
         for r in rows:
@@ -196,7 +192,7 @@ def run_affinity_mining(max_rules: int = 120) -> int:
 
         rules = []
         for (a, b), co_cnt in pair_counts.items():
-            if co_cnt < 10:
+            if co_cnt < 4:
                 continue
             support = co_cnt / n_baskets
             conf_ab = co_cnt / max(1, item_counts[a])
@@ -208,10 +204,10 @@ def run_affinity_mining(max_rules: int = 120) -> int:
 
             if lift_ab >= 1.25 and conf_ab >= 0.08:
                 score = min(99.0, round((conf_ab * 45.0) + (min(lift_ab, 8.0) * 6.5) + (support * 150.0), 1))
-                rules.append((a, prod_names.get(a, a), b, prod_names.get(b, b), co_cnt, round(support, 4), round(conf_ab, 3), round(lift_ab, 2), score, "real_uci_mined"))
+                rules.append((a, prod_names.get(a, a), b, prod_names.get(b, b), co_cnt, round(support, 4), round(conf_ab, 3), round(lift_ab, 2), score, "synthetic_india_mined"))
             if lift_ba >= 1.25 and conf_ba >= 0.08:
                 score = min(99.0, round((conf_ba * 45.0) + (min(lift_ba, 8.0) * 6.5) + (support * 150.0), 1))
-                rules.append((b, prod_names.get(b, b), a, prod_names.get(a, a), co_cnt, round(support, 4), round(conf_ba, 3), round(lift_ba, 2), score, "real_uci_mined"))
+                rules.append((b, prod_names.get(b, b), a, prod_names.get(a, a), co_cnt, round(support, 4), round(conf_ba, 3), round(lift_ba, 2), score, "synthetic_india_mined"))
 
         rules.sort(key=lambda x: x[8], reverse=True)
         rules = rules[:max_rules]
@@ -404,6 +400,23 @@ def _evaluate_offer(
     }
 
 
+def _fmt_inr(amount: float) -> str:
+    n = int(round(amount))
+    sign = "-" if n < 0 else ""
+    s = str(abs(n))
+    if len(s) <= 3:
+        return f"{sign}₹{s}"
+    last3 = s[-3:]
+    rest = s[:-3]
+    groups = []
+    while len(rest) > 2:
+        groups.append(rest[-2:])
+        rest = rest[:-2]
+    if rest:
+        groups.append(rest)
+    return f"{sign}₹{','.join(reversed(groups))},{last3}"
+
+
 def run_promotion_recommendations() -> Tuple[int, int]:
     with db_session() as conn:
         conn.execute("DELETE FROM recommendations")
@@ -424,6 +437,25 @@ def run_promotion_recommendations() -> Tuple[int, int]:
         w_sum = sum(raw_weights.values()) or 1.0
         weights = {k: v / w_sum for k, v in raw_weights.items()}
 
+        # Learn city-level category demand directly from transaction history
+        city_cat_units: Dict[Tuple[str, str], int] = {}
+        for r in conn.execute(
+            """
+            SELECT t.location_id, p.category, SUM(t.quantity) AS units
+            FROM transactions t
+            JOIN products p ON t.product_id = p.product_id
+            GROUP BY t.location_id, p.category
+            """
+        ).fetchall():
+            city_cat_units[(r["location_id"], r["category"])] = int(r["units"])
+        max_city_cat = max(city_cat_units.values(), default=1)
+
+        # Upcoming / active Indian festival windows for seasonal context
+        festivals = [
+            dict(r)
+            for r in conn.execute("SELECT * FROM festivals WHERE is_active = 1 ORDER BY start_date ASC").fetchall()
+        ]
+
         # Segment stats
         seg_rows = conn.execute(
             """
@@ -438,18 +470,23 @@ def run_promotion_recommendations() -> Tuple[int, int]:
         for r in conn.execute("SELECT product_a_id, product_b_name, MAX(affinity_score) AS sc FROM affinity_rules GROUP BY product_a_id").fetchall():
             aff_map[r["product_a_id"]] = (float(r["sc"]), r["product_b_name"])
 
-        # Candidate inventory+product+location rows (always include SKU-DEMO-* + top 35 active rows across statuses)
+        # Candidate inventory+product+location rows (4 showcase edge-case SKUs at designated hubs + diverse South Indian hubs)
         candidates = conn.execute(
             """
-            SELECT p.*, i.location_id, l.name AS location_name, i.available_stock,
+            SELECT p.*, i.location_id, l.name AS location_name, l.city, l.state, i.available_stock,
                    i.safety_stock, i.reorder_point, i.avg_daily_demand, i.stock_coverage_days, i.status AS inv_status
             FROM products p
             JOIN inventory i ON p.product_id = i.product_id
             JOIN locations l ON i.location_id = l.location_id
-            WHERE (p.product_id LIKE 'SKU-DEMO-%' AND i.location_id = 'LOC-UK-LON')
-               OR (p.product_id NOT LIKE 'SKU-DEMO-%' AND p.popularity_score >= 22.0)
-            ORDER BY CASE WHEN p.product_id LIKE 'SKU-DEMO-%' THEN 0 ELSE 1 END, p.popularity_score DESC
-            LIMIT 45
+            WHERE (p.product_id = 'SKU-DEMO-RISE' AND i.location_id = 'LOC-KA-BLR')
+               OR (p.product_id = 'SKU-DEMO-LOW' AND i.location_id = 'LOC-TS-HYD')
+               OR (p.product_id = 'SKU-DEMO-MARGIN' AND i.location_id = 'LOC-AP-VJA')
+               OR (p.product_id = 'SKU-DEMO-SEASON' AND i.location_id = 'LOC-TN-MAA')
+               OR (p.product_id NOT LIKE 'SKU-DEMO-%' AND p.popularity_score >= 12.0)
+            ORDER BY CASE WHEN p.product_id LIKE 'SKU-DEMO-%' THEN 0 ELSE 1 END,
+                     p.popularity_score DESC,
+                     i.avg_daily_demand DESC
+            LIMIT 48
             """
         ).fetchall()
 
@@ -457,7 +494,6 @@ def run_promotion_recommendations() -> Tuple[int, int]:
         rec_rows = []
         blocked_count = 0
 
-        # Segment preferences by product type / demo scenario
         seg_cycle = ["Champions", "High Value", "Loyal Customers", "Potential Loyalists", "Price Sensitive", "At Risk"]
         disc_grid = [d for d in [5.0, 10.0, 15.0, 20.0, 25.0] if d <= max_disc]
         if not disc_grid:
@@ -483,7 +519,6 @@ def run_promotion_recommendations() -> Tuple[int, int]:
             avail = int(row["available_stock"])
             cov_days = float(row["stock_coverage_days"])
 
-            # Evaluate all discount levels
             scenarios = [
                 _evaluate_offer(
                     float(row["unit_price"]),
@@ -510,11 +545,13 @@ def run_promotion_recommendations() -> Tuple[int, int]:
                 constraint_status = "BLOCKED_BY_GUARDRAIL"
                 blocked_count += 1
 
-            # Compute 6-factor explainable score (0-100 each)
-            aff_val, companion = aff_map.get(pid, (58.0, "Complementary Catalog Items"))
+            # 6-factor explainable score combining learned city-category demand
+            city_u = city_cat_units.get((row["location_id"], row["category"]), 10)
+            city_demand_boost = min(20.0, (city_u / max_city_cat) * 20.0)
+            aff_val, companion = aff_map.get(pid, (58.0, "Complementary Indian Retail Items"))
             f_affinity = min(100.0, aff_val if pid in aff_map else 55.0 + min(30.0, float(row["popularity_score"]) * 0.3))
-            trend_bonus = 22.0 if row["demand_trend"] == "Rising" else (-12.0 if row["demand_trend"] == "Declining" else 5.0)
-            f_demand = min(100.0, max(20.0, float(row["popularity_score"]) * 0.78 + trend_bonus))
+            trend_bonus = 20.0 if row["demand_trend"] == "Rising" else (-12.0 if row["demand_trend"] == "Declining" else 5.0)
+            f_demand = min(100.0, max(20.0, float(row["popularity_score"]) * 0.65 + trend_bonus + city_demand_boost))
             if avail <= 0:
                 f_inventory = 0.0
             elif cov_days < safety_days:
@@ -526,19 +563,23 @@ def run_promotion_recommendations() -> Tuple[int, int]:
 
             f_profit = min(100.0, max(10.0, best["post_discount_margin_pct"] * 2.1))
             f_segment = 88.0 if target_seg in {"Champions", "High Value", "Loyal Customers"} else (82.0 if target_seg == "Price Sensitive" and cov_days > 40 else 72.0)
-            f_seasonal = min(100.0, max(35.0, float(row["seasonality_index"]) * 68.0))
+
+            matching_fest = next(
+                (f for f in festivals if row["state"] in f["target_states"] and row["category"] in f["key_categories"]),
+                None,
+            )
+            f_seasonal = min(100.0, max(35.0, float(row["seasonality_index"]) * 65.0 + (10.0 if matching_fest else 0.0)))
 
             contributions = {
                 "Customer & Product Affinity": round(f_affinity * weights["affinity"], 1),
-                "Demand Potential": round(f_demand * weights["demand"], 1),
+                "Regional Demand Potential": round(f_demand * weights["demand"], 1),
                 "Inventory Feasibility": round(f_inventory * weights["inventory"], 1),
-                "Profitability & Margin": round(f_profit * weights["profitability"], 1),
+                "Profitability & Margin (INR)": round(f_profit * weights["profitability"], 1),
                 "Segment Relevance": round(f_segment * weights["segment"], 1),
-                "Seasonal & Campaign Fit": round(f_seasonal * weights["seasonal"], 1),
+                "Festival & Seasonal Fit": round(f_seasonal * weights["seasonal"], 1),
             }
             suitability = round(sum(contributions.values()), 1)
 
-            # Inventory risk label
             if avail <= 0 or cov_days < safety_days:
                 inv_risk = "Critical"
             elif best["expected_units"] > avail * 0.75 or cov_days < 14:
@@ -546,52 +587,53 @@ def run_promotion_recommendations() -> Tuple[int, int]:
             else:
                 inv_risk = "Low"
 
-            # Campaign type recommendation
             if constraint_status == "BLOCKED_BY_GUARDRAIL":
                 camp_type = "Replenishment / Hold Promo" if inv_risk == "Critical" else "Margin-Protected Bundle"
             elif cov_days > 85:
                 camp_type = "Overstock Acceleration"
             elif float(row["seasonality_index"]) >= 1.25:
-                camp_type = "Seasonal Peak Offer"
+                camp_type = f"{matching_fest['name'].split()[0]} Seasonal Offer" if matching_fest else "Festival Peak Offer"
             elif target_seg == "At Risk":
                 camp_type = "Win-Back Personalized Offer"
             elif pid in aff_map:
-                camp_type = f"Cross-Sell Bundle (+ {companion[:24]})"
+                camp_type = f"Cross-Sell Bundle (+ {companion[:22]})"
             else:
-                camp_type = "Targeted Segment Promo"
+                camp_type = "Targeted City Promo"
 
-            # Confidence derived honestly from historical volume & data source
-            hist_factor = min(0.28, (int(row["total_units_sold"]) / 5000.0) * 0.28)
-            conf_score = round(min(0.92, 0.56 + hist_factor + (0.06 if row["data_source"] == "real_uci" else 0.0)), 2)
+            hist_factor = min(0.28, (int(row["total_units_sold"]) / 400.0) * 0.28)
+            conf_score = round(min(0.91, 0.54 + hist_factor), 2)
+            city_label = row["city"] or row["location_name"]
 
             if constraint_status == "APPROVED_FEASIBLE":
+                fest_clause = f" aligned with upcoming {matching_fest['name']}" if matching_fest else ""
                 reason = (
+                    f"{city_label} ({row['state']}) shows {row['demand_trend'].lower()} {row['category']} demand ({city_u} historical units){fest_clause}. "
                     f"Recommended a {best['discount_pct']:.0f}% {camp_type.lower()} on {row['name']} for {target_seg} "
-                    f"at {row['location_name']} because demand trend is {row['demand_trend'].lower()}, "
-                    f"inventory coverage is healthy ({cov_days:.1f} days / {avail} units), "
-                    f"and post-discount margin ({best['post_discount_margin_pct']:.1f}%) stays above the {min_margin:.1f}% floor."
+                    f"because stock coverage is healthy ({cov_days:.1f} days / {avail} units) "
+                    f"and post-discount margin ({best['post_discount_margin_pct']:.1f}%) stays above the {min_margin:.1f}% INR floor."
                 )
                 if_ignored = (
-                    f"Missed modeled revenue opportunity of £{best['estimated_revenue']:,.0f} "
-                    f"(£{best['estimated_profit']:,.0f} gross profit) over 14 days"
+                    f"Missed modeled revenue opportunity of {_fmt_inr(best['estimated_revenue'])} "
+                    f"({_fmt_inr(best['estimated_profit'])} gross profit) over 14 days in {city_label}"
                     + ("; excess inventory holding risk persists." if cov_days > 80 else " and slower segment retention.")
                 )
             else:
                 reason = (
-                    f"Promotion BLOCKED by deterministic guardrails for {row['name']} ({target_seg}): "
+                    f"Promotion BLOCKED in {city_label} ({row['state']}) by deterministic guardrails for {row['name']} ({target_seg}): "
                     + " ".join(best["violations"])
                     + f" Even with a raw suitability score of {suitability:.1f}, hard business constraints prevent discounting."
                 )
                 if_ignored = (
-                    "Running a discount anyway would trigger immediate stockouts and lost customer trust."
+                    f"Running a discount anyway in {city_label} would trigger immediate stockouts and lost customer trust."
                     if inv_risk == "Critical"
                     else f"Discounting would erode gross margin below the {min_margin:.1f}% profitability threshold."
                 )
 
             assumptions = {
-                "demand_source": "UCI Historical + Trend" if row["data_source"] == "real_uci" else "Simulated Showcase",
+                "demand_source": "Simulated Indian Retail Dataset + City Velocity",
                 "elasticity_modeled": float(row["discount_elasticity"]),
                 "horizon_days": 14,
+                "currency": "INR",
                 "min_margin_guardrail_pct": min_margin,
                 "safety_stock_guardrail_days": safety_days,
             }

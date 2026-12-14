@@ -90,7 +90,7 @@ export const DataSettingsPage: React.FC<{
             </div>
             <a
               href="/api/data/sample"
-              download="sample_retail_transactions.csv"
+              download="sample_indian_retail_transactions.csv"
               className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-700"
             >
               <Download className="w-3.5 h-3.5" /> Sample CSV
@@ -99,29 +99,27 @@ export const DataSettingsPage: React.FC<{
 
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-              <span className="text-slate-500 block">Raw UCI Rows Scanned</span>
+              <span className="text-slate-500 block">Total Records Scanned</span>
               <span className="text-base font-bold">{fmtNum(q.raw_rows)}</span>
             </div>
             <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200">
-              <span className="text-emerald-700 block">Real UCI Transactions</span>
+              <span className="text-emerald-700 block">Real Historical Tx</span>
               <span className="text-base font-bold text-emerald-900">{fmtNum(q.real_tx_count)}</span>
             </div>
             <div className="p-3 rounded-lg bg-amber-50 border border-amber-200">
-              <span className="text-amber-700 block">Simulated Transactions</span>
+              <span className="text-amber-700 block">Simulated India Tx</span>
               <span className="text-base font-bold text-amber-900">{fmtNum(q.synthetic_tx_count)}</span>
             </div>
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-              <span className="text-slate-500 block">Real UCI Customers</span>
-              <span className="text-base font-bold">{fmtNum(q.real_customer_count)}</span>
+              <span className="text-slate-500 block">Simulated India Customers</span>
+              <span className="text-base font-bold">{fmtNum(q.synthetic_customer_count)}</span>
             </div>
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-              <span className="text-slate-500 block">Removed (Cancelled/Missing)</span>
-              <span className="text-base font-bold text-rose-600">
-                {fmtNum((q.removed_cancelled || 0) + (q.removed_missing_customer || 0) + (q.duplicates_removed || 0))}
-              </span>
+              <span className="text-slate-500 block">Currency & Region</span>
+              <span className="text-base font-bold text-indigo-700">INR (₹) · South India</span>
             </div>
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-              <span className="text-slate-500 block">Catalog SKUs</span>
+              <span className="text-slate-500 block">Indian Catalog SKUs</span>
               <span className="text-base font-bold">{fmtNum(q.product_count)}</span>
             </div>
           </div>

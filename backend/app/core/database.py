@@ -31,6 +31,12 @@ def db_session() -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+def _ensure_column(conn: sqlite3.Connection, table: str, column: str, ddl: str) -> None:
+    existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    if column not in existing:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+
+
 def init_db() -> None:
     with db_session() as conn:
         conn.executescript(
@@ -38,10 +44,13 @@ def init_db() -> None:
             CREATE TABLE IF NOT EXISTS locations (
                 location_id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
+                city TEXT NOT NULL DEFAULT '',
+                state TEXT NOT NULL DEFAULT '',
                 region TEXT NOT NULL,
                 channel TEXT NOT NULL,
+                hub_type TEXT NOT NULL DEFAULT 'Retail Hub',
                 demand_multiplier REAL NOT NULL DEFAULT 1.0,
-                data_source TEXT NOT NULL DEFAULT 'synthetic_sim'
+                data_source TEXT NOT NULL DEFAULT 'synthetic_india_sim'
             );
 
             CREATE TABLE IF NOT EXISTS products (
@@ -58,14 +67,18 @@ def init_db() -> None:
                 demand_trend TEXT NOT NULL DEFAULT 'Stable',
                 seasonality_index REAL NOT NULL DEFAULT 1.0,
                 discount_elasticity REAL NOT NULL DEFAULT 1.25,
-                data_source TEXT NOT NULL DEFAULT 'real_uci'
+                data_source TEXT NOT NULL DEFAULT 'synthetic_india_sim'
             );
 
             CREATE TABLE IF NOT EXISTS customers (
                 customer_id TEXT PRIMARY KEY,
                 anon_label TEXT NOT NULL,
+                age_group TEXT NOT NULL DEFAULT '25-34',
+                city TEXT NOT NULL DEFAULT '',
+                state TEXT NOT NULL DEFAULT '',
                 country TEXT NOT NULL,
                 location_id TEXT NOT NULL,
+                preferred_channel TEXT NOT NULL DEFAULT 'Omnichannel',
                 recency_days INTEGER NOT NULL,
                 frequency INTEGER NOT NULL,
                 monetary_value REAL NOT NULL,
@@ -76,7 +89,7 @@ def init_db() -> None:
                 preferred_category TEXT NOT NULL,
                 discount_sensitivity REAL NOT NULL DEFAULT 0.5,
                 last_purchase_date TEXT NOT NULL,
-                data_source TEXT NOT NULL DEFAULT 'real_uci'
+                data_source TEXT NOT NULL DEFAULT 'synthetic_india_sim'
             );
 
             CREATE TABLE IF NOT EXISTS inventory (
@@ -91,7 +104,7 @@ def init_db() -> None:
                 stock_coverage_days REAL NOT NULL,
                 status TEXT NOT NULL,
                 last_updated TEXT NOT NULL,
-                data_source TEXT NOT NULL DEFAULT 'synthetic_sim',
+                data_source TEXT NOT NULL DEFAULT 'synthetic_india_sim',
                 UNIQUE(product_id, location_id)
             );
 
@@ -106,13 +119,14 @@ def init_db() -> None:
                 line_total REAL NOT NULL,
                 tx_date TEXT NOT NULL,
                 tx_month TEXT NOT NULL,
-                data_source TEXT NOT NULL DEFAULT 'real_uci'
+                data_source TEXT NOT NULL DEFAULT 'synthetic_india_sim'
             );
 
             CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions(tx_date);
             CREATE INDEX IF NOT EXISTS idx_tx_prod ON transactions(product_id);
             CREATE INDEX IF NOT EXISTS idx_tx_cust ON transactions(customer_id);
             CREATE INDEX IF NOT EXISTS idx_tx_inv ON transactions(invoice_no);
+            CREATE INDEX IF NOT EXISTS idx_tx_loc ON transactions(location_id);
 
             CREATE TABLE IF NOT EXISTS affinity_rules (
                 rule_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -125,7 +139,7 @@ def init_db() -> None:
                 confidence REAL NOT NULL,
                 lift REAL NOT NULL,
                 affinity_score REAL NOT NULL,
-                data_source TEXT NOT NULL DEFAULT 'real_uci_mined'
+                data_source TEXT NOT NULL DEFAULT 'synthetic_india_mined'
             );
 
             CREATE TABLE IF NOT EXISTS forecasts (
@@ -201,6 +215,20 @@ def init_db() -> None:
                 data_source TEXT NOT NULL DEFAULT 'platform_workflow'
             );
 
+            CREATE TABLE IF NOT EXISTS festivals (
+                festival_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                season_type TEXT NOT NULL,
+                start_date TEXT NOT NULL,
+                end_date TEXT NOT NULL,
+                target_states TEXT NOT NULL,
+                key_categories TEXT NOT NULL,
+                demand_boost_pct REAL NOT NULL,
+                notes TEXT NOT NULL,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                data_source TEXT NOT NULL DEFAULT 'indian_calendar_config'
+            );
+
             CREATE TABLE IF NOT EXISTS ai_settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL,
@@ -248,3 +276,11 @@ def init_db() -> None:
             );
             """
         )
+        # Safe additive migrations for existing SQLite databases
+        _ensure_column(conn, "locations", "city", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "locations", "state", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "locations", "hub_type", "TEXT NOT NULL DEFAULT 'Retail Hub'")
+        _ensure_column(conn, "customers", "age_group", "TEXT NOT NULL DEFAULT '25-34'")
+        _ensure_column(conn, "customers", "city", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "customers", "state", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "customers", "preferred_channel", "TEXT NOT NULL DEFAULT 'Omnichannel'")

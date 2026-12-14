@@ -110,21 +110,21 @@ export const api = {
     if (live.ok) return live.data;
     const s = await getSnapshot();
     let list = [...s.customers];
-    if (params.segment && params.segment !== 'All') {
-      list = list.filter((c) => c.segment === params.segment);
-    }
+    if (params.segment && params.segment !== 'All') list = list.filter((c) => c.segment === params.segment);
+    if (params.state && params.state !== 'All') list = list.filter((c) => c.state === params.state);
     if (params.search) {
       const q = String(params.search).toLowerCase();
       list = list.filter(
         (c) =>
           c.anon_label.toLowerCase().includes(q) ||
-          c.country.toLowerCase().includes(q) ||
+          (c.city || '').toLowerCase().includes(q) ||
+          (c.state || '').toLowerCase().includes(q) ||
           c.preferred_category.toLowerCase().includes(q)
       );
     }
     const page = Number(params.page || 1);
     const pageSize = Number(params.page_size || 20);
-    return { total: list.length, page, page_size: pageSize, items: list.slice((page - 1) * pageSize, page * pageSize) };
+    return { total: list.length, page, page_size: pageSize, states: s.states || [], items: list.slice((page - 1) * pageSize, page * pageSize) };
   },
 
   getProducts: async (params: Record<string, string | number>) => {
@@ -167,14 +167,16 @@ export const api = {
     const s = await getSnapshot();
     let list = [...s.inventory];
     if (params.location_id && params.location_id !== 'All') list = list.filter((i) => i.location_id === params.location_id);
+    if (params.state && params.state !== 'All') list = list.filter((i) => i.state === params.state);
+    if (params.category && params.category !== 'All') list = list.filter((i) => i.category === params.category);
     if (params.status && params.status !== 'All') list = list.filter((i) => i.status === params.status);
     if (params.search) {
       const q = String(params.search).toLowerCase();
-      list = list.filter((i) => i.product_name.toLowerCase().includes(q) || i.product_id.toLowerCase().includes(q));
+      list = list.filter((i) => i.product_name.toLowerCase().includes(q) || i.product_id.toLowerCase().includes(q) || (i.city || '').toLowerCase().includes(q));
     }
     const page = Number(params.page || 1);
     const pageSize = Number(params.page_size || 20);
-    return { total: list.length, page, page_size: pageSize, locations: s.locations, items: list.slice((page - 1) * pageSize, page * pageSize) };
+    return { total: list.length, page, page_size: pageSize, locations: s.locations, states: s.states || [], categories: s.categories || [], items: list.slice((page - 1) * pageSize, page * pageSize) };
   },
 
   getInventoryRisks: async () => {
@@ -200,6 +202,7 @@ export const api = {
     let items = [...s.recommendations.items];
     if (params?.segment && params.segment !== 'All') items = items.filter((r) => r.target_segment === params.segment);
     if (params?.constraint_status && params.constraint_status !== 'All') items = items.filter((r) => r.constraint_status === params.constraint_status);
+    if (params?.state && params.state !== 'All') items = items.filter((r) => r.state === params.state);
     return { ...s.recommendations, total: items.length, items };
   },
 
@@ -363,6 +366,23 @@ export const api = {
     if (live.ok) return live.data;
     const s = await getSnapshot();
     return { items: s.alerts };
+  },
+
+  getFestivals: async () => {
+    const live = await tryBackend<any>('/festivals');
+    if (live.ok) return live.data;
+    const s = await getSnapshot();
+    return { items: s.festivals || [] };
+  },
+
+  createFestival: async (payload: any) => {
+    const live = await tryBackend<any>('/festivals', { method: 'POST', body: JSON.stringify(payload) });
+    if (live.ok) return live.data;
+    if (live.httpError) throw new Error(live.httpError);
+    const s = await getSnapshot();
+    const item = { festival_id: Date.now(), ...payload, is_active: payload.is_active ? 1 : 0 };
+    s.festivals = [...(s.festivals || []), item];
+    return { status: 'created', festival: item };
   },
 
   uploadCSV: async (file: File) => {

@@ -15,6 +15,7 @@ export const PromotionStudioPage: React.FC<{
   const [selected, setSelected] = useState<RecommendationItem | null>(null);
   const [lastRefreshed, setLastRefreshed] = useState<string | null>(null);
   const [filterSegment, setFilterSegment] = useState('All');
+  const [filterState, setFilterState] = useState('All');
   const [filterStatus, setFilterStatus] = useState('All');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -25,6 +26,7 @@ export const PromotionStudioPage: React.FC<{
     try {
       const res = await api.getRecommendations({
         segment: filterSegment,
+        state: filterState,
         constraint_status: filterStatus,
       });
       setRecs(res.items);
@@ -43,7 +45,7 @@ export const PromotionStudioPage: React.FC<{
 
   useEffect(() => {
     load();
-  }, [filterSegment, filterStatus]);
+  }, [filterSegment, filterState, filterStatus]);
 
   if (error) return <ErrorBanner message={error} onRetry={load} />;
 
@@ -94,6 +96,16 @@ export const PromotionStudioPage: React.FC<{
             <option value="All">All Segments</option>
             {['Champions', 'High Value', 'Loyal Customers', 'Potential Loyalists', 'Price Sensitive', 'At Risk'].map((s) => (
               <option key={s} value={s}>{s}</option>
+            ))}
+          </select>
+          <select
+            value={filterState}
+            onChange={(e) => setFilterState(e.target.value)}
+            className="text-xs border border-slate-200 rounded-lg px-2.5 py-1.5 bg-white"
+          >
+            <option value="All">All South Indian States</option>
+            {['Andhra Pradesh', 'Telangana', 'Karnataka', 'Tamil Nadu', 'Kerala'].map((st) => (
+              <option key={st} value={st}>{st}</option>
             ))}
           </select>
           <select

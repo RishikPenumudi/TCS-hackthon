@@ -120,7 +120,7 @@ export function App() {
             </div>
             <div>
               <span className="text-sm font-bold text-white tracking-tight block">RetailPulse AI</span>
-              <span className="text-[10px] text-slate-400 block">Promo & Inventory Planner</span>
+              <span className="text-[10px] text-slate-400 block">India Retail & Promo Planner</span>
             </div>
           </div>
           <button onClick={() => setSidebarOpen(false)} className="lg:hidden text-slate-400">

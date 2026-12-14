@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Megaphone, Play, Plus, Send, X } from 'lucide-react';
 import { api } from '../services/api';
-import { Badge, Card, ErrorBanner, InfoBanner, LoadingState, fmtCurrency } from '../components/ui';
+import { Badge, Card, ErrorBanner, InfoBanner, LoadingState, fmtCurrency, fmtCurrencyPrecise } from '../components/ui';
 import type { CampaignItem, StakeholderRole } from '../types';
 
 export const CampaignsPage: React.FC<{
@@ -21,7 +21,7 @@ export const CampaignsPage: React.FC<{
   const [name, setName] = useState('');
   const [productId, setProductId] = useState('SKU-DEMO-RISE');
   const [targetSegment, setTargetSegment] = useState('Champions');
-  const [locationId, setLocationId] = useState('LOC-UK-LON');
+  const [locationId, setLocationId] = useState('LOC-KA-BLR');
   const [discountPct, setDiscountPct] = useState(10);
   const [campaignType, setCampaignType] = useState('Targeted Segment Promo');
   const [startDate, setStartDate] = useState('2026-12-16');
@@ -156,7 +156,7 @@ export const CampaignsPage: React.FC<{
               <input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="e.g., Holiday Lantern VIP Boost"
+                placeholder="e.g., Sankranti Vijayawada Grocery Boost"
                 className="w-full border border-slate-300 rounded-lg px-3 py-2"
               />
             </div>
@@ -165,7 +165,7 @@ export const CampaignsPage: React.FC<{
               <label className="block font-medium text-slate-700 mb-1">Product</label>
               <select value={productId} onChange={(e) => setProductId(e.target.value)} className="w-full border border-slate-300 rounded-lg px-2.5 py-2 bg-white">
                 {products.map((p) => (
-                  <option key={p.product_id} value={p.product_id}>{p.name} (£{p.unit_price})</option>
+                  <option key={p.product_id} value={p.product_id}>{p.name} ({fmtCurrencyPrecise(p.unit_price)})</option>
                 ))}
               </select>
             </div>

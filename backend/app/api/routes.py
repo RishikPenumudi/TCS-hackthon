@@ -37,10 +37,22 @@ class CampaignStatusUpdate(BaseModel):
 
 class ScenarioRequest(BaseModel):
     product_id: str
-    location_id: str = "LOC-UK-LON"
+    location_id: str = "LOC-KA-BLR"
     target_segment: str = "Champions"
     duration_days: int = Field(14, ge=3, le=90)
     discounts: Optional[List[float]] = None
+
+
+class FestivalCreate(BaseModel):
+    name: str = Field(..., min_length=2, max_length=120)
+    season_type: str = "Festival"
+    start_date: str
+    end_date: str
+    target_states: str
+    key_categories: str
+    demand_boost_pct: float = Field(..., ge=0.0, le=150.0)
+    notes: str = ""
+    is_active: bool = True
 
 
 class SettingsUpdate(BaseModel):
@@ -188,8 +200,26 @@ def dashboard_summary() -> Dict[str, Any]:
 
         last_run = conn.execute("SELECT * FROM model_runs ORDER BY run_id DESC LIMIT 1").fetchone()
         dq = conn.execute("SELECT * FROM data_quality_summary WHERE id = 1").fetchone()
+        regional_demand = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT l.city, l.state, ROUND(SUM(t.line_total), 2) AS revenue, COUNT(DISTINCT t.invoice_no) AS orders
+                FROM transactions t
+                JOIN locations l ON t.location_id = l.location_id
+                GROUP BY l.city, l.state
+                ORDER BY revenue DESC
+                LIMIT 10
+                """
+            ).fetchall()
+        ]
+        upcoming_festivals = [
+            dict(r)
+            for r in conn.execute("SELECT * FROM festivals WHERE is_active = 1 ORDER BY start_date ASC LIMIT 6").fetchall()
+        ]
 
         return {
+            "currency": "INR",
             "kpis": {
                 "total_revenue": revenue,
                 "total_orders": orders,
@@ -210,6 +240,8 @@ def dashboard_summary() -> Dict[str, Any]:
             "low_stock_alerts": low_stock_alerts,
             "ai_insights": top_insights,
             "recent_campaigns": campaigns,
+            "regional_demand": regional_demand,
+            "upcoming_festivals": upcoming_festivals,
             "last_model_run": dict(last_run) if last_run else None,
             "data_provenance": dict(dq) if dq else None,
         }
@@ -250,6 +282,8 @@ def customer_segments() -> Dict[str, Any]:
 @router.get("/customers")
 def list_customers(
     segment: Optional[str] = None,
+    state: Optional[str] = None,
+    city: Optional[str] = None,
     search: Optional[str] = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(25, ge=5, le=100),
@@ -260,20 +294,28 @@ def list_customers(
         if segment and segment != "All":
             where.append("segment = ?")
             params.append(segment)
+        if state and state != "All":
+            where.append("state = ?")
+            params.append(state)
+        if city and city != "All":
+            where.append("city = ?")
+            params.append(city)
         if search:
-            where.append("(anon_label LIKE ? OR country LIKE ? OR preferred_category LIKE ?)")
+            where.append("(anon_label LIKE ? OR city LIKE ? OR state LIKE ? OR preferred_category LIKE ?)")
             q = f"%{search}%"
-            params.extend([q, q, q])
+            params.extend([q, q, q, q])
         clause = f"WHERE {' AND '.join(where)}" if where else ""
         total = conn.execute(f"SELECT COUNT(*) AS cnt FROM customers {clause}", params).fetchone()["cnt"]
+        states = [r["state"] for r in conn.execute("SELECT DISTINCT state FROM customers WHERE state != '' ORDER BY state").fetchall()]
         offset = (page - 1) * page_size
         items = [
             dict(r)
             for r in conn.execute(
                 f"""
-                SELECT customer_id, anon_label, country, location_id, recency_days, frequency,
-                       monetary_value, avg_order_value, clv_estimate, segment, preferred_category,
-                       discount_sensitivity, last_purchase_date, data_source
+                SELECT customer_id, anon_label, age_group, city, state, country, location_id,
+                       preferred_channel, recency_days, frequency, monetary_value, avg_order_value,
+                       clv_estimate, segment, preferred_category, discount_sensitivity,
+                       last_purchase_date, data_source
                 FROM customers {clause}
                 ORDER BY monetary_value DESC
                 LIMIT ? OFFSET ?
@@ -281,7 +323,7 @@ def list_customers(
                 params + [page_size, offset],
             ).fetchall()
         ]
-        return {"total": total, "page": page, "page_size": page_size, "items": items}
+        return {"total": total, "page": page, "page_size": page_size, "states": states, "items": items}
 
 
 @router.get("/products")
@@ -351,6 +393,8 @@ def product_affinity(product_id: Optional[str] = None, limit: int = Query(30, ge
 @router.get("/inventory")
 def list_inventory(
     location_id: Optional[str] = None,
+    state: Optional[str] = None,
+    city: Optional[str] = None,
     category: Optional[str] = None,
     status: Optional[str] = None,
     search: Optional[str] = None,
@@ -363,6 +407,12 @@ def list_inventory(
         if location_id and location_id != "All":
             where.append("i.location_id = ?")
             params.append(location_id)
+        if state and state != "All":
+            where.append("l.state = ?")
+            params.append(state)
+        if city and city != "All":
+            where.append("l.city = ?")
+            params.append(city)
         if category and category != "All":
             where.append("p.category = ?")
             params.append(category)
@@ -370,12 +420,12 @@ def list_inventory(
             where.append("i.status = ?")
             params.append(status)
         if search:
-            where.append("(p.name LIKE ? OR p.product_id LIKE ?)")
+            where.append("(p.name LIKE ? OR p.product_id LIKE ? OR l.city LIKE ?)")
             q = f"%{search}%"
-            params.extend([q, q])
+            params.extend([q, q, q])
         clause = f"WHERE {' AND '.join(where)}" if where else ""
         total = conn.execute(
-            f"SELECT COUNT(*) AS cnt FROM inventory i JOIN products p ON i.product_id = p.product_id {clause}",
+            f"SELECT COUNT(*) AS cnt FROM inventory i JOIN products p ON i.product_id = p.product_id JOIN locations l ON i.location_id = l.location_id {clause}",
             params,
         ).fetchone()["cnt"]
         offset = (page - 1) * page_size
@@ -384,7 +434,7 @@ def list_inventory(
             for r in conn.execute(
                 f"""
                 SELECT i.*, p.name AS product_name, p.category, p.unit_price, p.margin_pct, p.demand_trend,
-                       l.name AS location_name, l.region
+                       l.name AS location_name, l.city, l.state, l.hub_type, l.region
                 FROM inventory i
                 JOIN products p ON i.product_id = p.product_id
                 JOIN locations l ON i.location_id = l.location_id
@@ -396,8 +446,10 @@ def list_inventory(
                 params + [page_size, offset],
             ).fetchall()
         ]
-        locations = [dict(r) for r in conn.execute("SELECT * FROM locations").fetchall()]
-        return {"total": total, "page": page, "page_size": page_size, "locations": locations, "items": items}
+        locations = [dict(r) for r in conn.execute("SELECT * FROM locations ORDER BY state, city").fetchall()]
+        states = sorted({l["state"] for l in locations if l.get("state")})
+        categories = [r["category"] for r in conn.execute("SELECT DISTINCT category FROM products ORDER BY category").fetchall()]
+        return {"total": total, "page": page, "page_size": page_size, "locations": locations, "states": states, "categories": categories, "items": items}
 
 
 @router.get("/inventory/risks")
@@ -500,26 +552,33 @@ def list_recommendations(
     segment: Optional[str] = None,
     constraint_status: Optional[str] = None,
     location_id: Optional[str] = None,
+    state: Optional[str] = None,
 ) -> Dict[str, Any]:
     with db_session() as conn:
         where = []
         params: List[Any] = []
         if segment and segment != "All":
-            where.append("target_segment = ?")
+            where.append("r.target_segment = ?")
             params.append(segment)
         if constraint_status and constraint_status != "All":
-            where.append("constraint_status = ?")
+            where.append("r.constraint_status = ?")
             params.append(constraint_status)
         if location_id and location_id != "All":
-            where.append("location_id = ?")
+            where.append("r.location_id = ?")
             params.append(location_id)
+        if state and state != "All":
+            where.append("l.state = ?")
+            params.append(state)
         clause = f"WHERE {' AND '.join(where)}" if where else ""
         rows = conn.execute(
             f"""
-            SELECT * FROM recommendations {clause}
-            ORDER BY CASE WHEN product_id LIKE 'SKU-DEMO-%' THEN 0 ELSE 1 END,
-                     CASE WHEN constraint_status = 'APPROVED_FEASIBLE' THEN 0 ELSE 1 END,
-                     suitability_score DESC
+            SELECT r.*, l.city, l.state
+            FROM recommendations r
+            LEFT JOIN locations l ON r.location_id = l.location_id
+            {clause}
+            ORDER BY CASE WHEN r.product_id LIKE 'SKU-DEMO-%' THEN 0 ELSE 1 END,
+                     CASE WHEN r.constraint_status = 'APPROVED_FEASIBLE' THEN 0 ELSE 1 END,
+                     r.suitability_score DESC
             """,
             params,
         ).fetchall()
@@ -755,7 +814,10 @@ def export_analytics_csv():
             """
             SELECT product_id, product_name, category, target_segment, location_name,
                    recommended_discount, campaign_type, expected_demand_units,
-                   estimated_revenue, estimated_profit, post_discount_margin_pct,
+                   estimated_revenue AS estimated_revenue_inr,
+                   estimated_profit AS estimated_profit_inr,
+                   'INR' AS currency_code,
+                   post_discount_margin_pct,
                    available_stock, inventory_risk, constraint_status, suitability_score, confidence_score
             FROM recommendations
             ORDER BY suitability_score DESC
@@ -775,7 +837,7 @@ def export_analytics_csv():
     return StreamingResponse(
         iter([output.getvalue()]),
         media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=retailpulse_ai_recommendations.csv"},
+        headers={"Content-Disposition": "attachment; filename=retailpulse_india_recommendations_inr.csv"},
     )
 
 
@@ -793,15 +855,15 @@ def data_quality() -> Dict[str, Any]:
 @router.get("/data/sample")
 def download_sample_csv():
     sample = (
-        "InvoiceNo,StockCode,Description,Quantity,InvoiceDate,UnitPrice,CustomerID,Country\n"
-        "599001,DEMO01,Artisan Ceramic Tea Light Lantern Set,6,2026-12-01 10:30:00,28.00,99001,United Kingdom\n"
-        "599002,DEMO04,Heritage Festive Gift Hamper Box,4,2026-12-02 14:15:00,54.00,99002,France\n"
-        "599003,85123A,White Hanging Heart T-Light Holder,12,2026-12-03 09:45:00,2.95,99003,Germany\n"
+        "InvoiceNo,StockCode,Description,Quantity,InvoiceDate,UnitPrice,CustomerID,City\n"
+        "INV-IN-99001,IND-DEMO01,Boat Airdopes ANC Wireless Earbuds (Midnight Black),2,2026-12-01 10:30:00,1999.00,99001,Bengaluru\n"
+        "INV-IN-99002,IND-DEMO04,Kanchipuram Cotton-Silk Festive Saree (Zari Border),1,2026-12-02 14:15:00,4499.00,99002,Chennai\n"
+        "INV-IN-99003,IND1001,Aashirvaad Superior MP Atta (5 kg),3,2026-12-03 09:45:00,295.00,99003,Vijayawada\n"
     )
     return StreamingResponse(
         iter([sample]),
         media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=sample_retail_transactions.csv"},
+        headers={"Content-Disposition": "attachment; filename=sample_indian_retail_transactions.csv"},
     )
 
 
@@ -851,22 +913,21 @@ async def upload_csv(file: UploadFile = File(...)) -> Dict[str, Any]:
                     product_id, stock_code, name, category, unit_price, unit_cost, margin_pct,
                     popularity_score, total_units_sold, total_revenue, demand_trend,
                     seasonality_index, discount_elasticity, data_source
-                ) VALUES (?, ?, ?, 'General Merchandise', ?, ?, 35.0, 50.0, ?, ?, 'Rising', 1.1, 1.4, 'uploaded_csv')
+                ) VALUES (?, ?, ?, 'Grocery & FMCG', ?, ?, 32.0, 50.0, ?, ?, 'Rising', 1.15, 1.4, 'uploaded_csv')
                 """,
-                (pid, sc, str(row["Description"])[:80], price, round(price * 0.65, 2), qty, round(qty * price, 2)),
+                (pid, sc, str(row["Description"])[:80], price, round(price * 0.68, 2), qty, round(qty * price, 2)),
             )
             conn.execute(
                 """
                 INSERT INTO transactions (
                     invoice_no, customer_id, product_id, location_id, quantity,
                     unit_price, line_total, tx_date, tx_month, data_source
-                ) VALUES (?, 'CUST-UPLOADED', ?, 'LOC-UK-LON', ?, ?, ?, ?, ?, 'uploaded_csv')
+                ) VALUES (?, 'CUST-UPLOADED', ?, 'LOC-AP-VJA', ?, ?, ?, ?, ?, 'uploaded_csv')
                 """,
                 (inv, pid, qty, price, round(qty * price, 2), dt_str, dt_str[:7]),
             )
             inserted += 1
 
-    # Continuous AI: automatically recompute recommendations after new data ingestion
     refresh_summary = refresh_all_models(trigger_source="csv_upload_auto_refresh")
 
     return {
@@ -879,6 +940,78 @@ async def upload_csv(file: UploadFile = File(...)) -> Dict[str, Any]:
         "preview": valid_df.head(8).fillna("").to_dict(orient="records"),
         "ai_refresh": refresh_summary,
     }
+
+
+@router.get("/festivals")
+def list_festivals() -> Dict[str, Any]:
+    with db_session() as conn:
+        rows = [dict(r) for r in conn.execute("SELECT * FROM festivals ORDER BY start_date ASC").fetchall()]
+        return {"items": rows}
+
+
+@router.post("/festivals")
+def create_festival(payload: FestivalCreate) -> Dict[str, Any]:
+    with db_session() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO festivals (
+                name, season_type, start_date, end_date, target_states,
+                key_categories, demand_boost_pct, notes, is_active, data_source
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'indian_calendar_config')
+            """,
+            (
+                payload.name,
+                payload.season_type,
+                payload.start_date,
+                payload.end_date,
+                payload.target_states,
+                payload.key_categories,
+                payload.demand_boost_pct,
+                payload.notes,
+                1 if payload.is_active else 0,
+            ),
+        )
+        row = conn.execute("SELECT * FROM festivals WHERE festival_id = ?", (cur.lastrowid,)).fetchone()
+        return {"status": "created", "festival": dict(row)}
+
+
+@router.put("/festivals/{festival_id}")
+def update_festival(festival_id: int, payload: FestivalCreate) -> Dict[str, Any]:
+    with db_session() as conn:
+        cur = conn.execute(
+            """
+            UPDATE festivals
+            SET name = ?, season_type = ?, start_date = ?, end_date = ?,
+                target_states = ?, key_categories = ?, demand_boost_pct = ?,
+                notes = ?, is_active = ?
+            WHERE festival_id = ?
+            """,
+            (
+                payload.name,
+                payload.season_type,
+                payload.start_date,
+                payload.end_date,
+                payload.target_states,
+                payload.key_categories,
+                payload.demand_boost_pct,
+                payload.notes,
+                1 if payload.is_active else 0,
+                festival_id,
+            ),
+        )
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Festival not found")
+        row = conn.execute("SELECT * FROM festivals WHERE festival_id = ?", (festival_id,)).fetchone()
+        return {"status": "updated", "festival": dict(row)}
+
+
+@router.delete("/festivals/{festival_id}")
+def delete_festival(festival_id: int) -> Dict[str, Any]:
+    with db_session() as conn:
+        cur = conn.execute("DELETE FROM festivals WHERE festival_id = ?", (festival_id,))
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Festival not found")
+        return {"status": "deleted", "festival_id": festival_id}
 
 
 @router.get("/settings")

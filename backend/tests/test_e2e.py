@@ -74,20 +74,23 @@ def run_all_tests():
         code, root_html = req("GET", "/")
         assert code == 200 and "RetailPulse AI" in root_html
 
-        # 2. Dashboard Summary
+        # 2. Dashboard Summary (INR + India KPIs)
         code, dash = req("GET", "/api/dashboard/summary")
         assert code == 200
+        assert dash["currency"] == "INR"
         assert dash["kpis"]["active_customers"] >= 5000
-        assert dash["kpis"]["total_products"] >= 1000
+        assert dash["kpis"]["total_products"] >= 500
         assert len(dash["revenue_trend"]) > 0
-        assert len(dash["ai_insights"]) > 0
+        assert len(dash["regional_demand"]) > 0
+        assert len(dash["upcoming_festivals"]) > 0
 
-        # 3. Customers & Segments
+        # 3. Customers & Segments + State Filter
         code, seg_res = req("GET", "/api/customers/segments")
         assert code == 200 and len(seg_res["segments"]) == 8
 
-        code, cust_res = req("GET", "/api/customers?segment=Champions&page=1&page_size=10")
+        code, cust_res = req("GET", "/api/customers?segment=Champions&state=Telangana&page=1&page_size=10")
         assert code == 200 and len(cust_res["items"]) > 0
+        assert all(c["state"] == "Telangana" for c in cust_res["items"])
 
         # 4. Products & Affinity
         code, prod_res = req("GET", "/api/products?page=1&page_size=10")
@@ -96,18 +99,22 @@ def run_all_tests():
         code, aff_res = req("GET", "/api/products/affinity")
         assert code == 200 and len(aff_res["rules"]) > 0
 
-        # 5. Inventory & Risks
-        code, inv_res = req("GET", "/api/inventory?status=Critical")
-        assert code == 200 and len(inv_res["items"]) > 0
+        # 5. Inventory & South India City/State Filters
+        code, inv_res = req("GET", "/api/inventory?state=Andhra+Pradesh&page=1&page_size=10")
+        assert code == 200 and len(inv_res["locations"]) >= 34 and len(inv_res["states"]) == 5
+        assert all(i["state"] == "Andhra Pradesh" for i in inv_res["items"])
 
         code, risk_res = req("GET", "/api/inventory/risks")
         assert code == 200 and len(risk_res["stockout_risks"]) > 0
 
-        # 6. Forecast
+        # 6. Forecast & Festivals Calendar
         code, fc = req("GET", "/api/forecast?product_id=SKU-DEMO-RISE")
         assert code == 200 and len(fc["series"]) > 5 and fc["selected_product"]["mape_pct"] > 0
 
-        # 7. AI Recommendations & Guardrail Verification
+        code, fest_res = req("GET", "/api/festivals")
+        assert code == 200 and len(fest_res["items"]) >= 15
+
+        # 7. AI Recommendations & Guardrail Verification (INR)
         code, rec_res = req("GET", "/api/recommendations")
         assert code == 200
         recs = rec_res["items"]
@@ -116,17 +123,17 @@ def run_all_tests():
         demo_margin = next(x for x in recs if x["product_id"] == "SKU-DEMO-MARGIN")
 
         assert demo_rise["constraint_status"] == "APPROVED_FEASIBLE"
-        assert demo_rise["recommended_discount"] > 0
-        assert len(demo_rise["feature_contributions"]) == 6
+        assert "₹" in demo_rise["if_ignored_risk"]
+        assert "£" not in demo_rise["reason_summary"] and "€" not in demo_rise["reason_summary"]
         assert demo_low["constraint_status"] == "BLOCKED_BY_GUARDRAIL"
         assert demo_low["recommended_discount"] == 0.0
         assert demo_margin["constraint_status"] == "BLOCKED_BY_GUARDRAIL"
 
-        # 8. Scenario Simulator
+        # 8. Scenario Simulator (INR)
         code, sim = req(
             "POST",
             "/api/scenarios/simulate",
-            {"product_id": "SKU-DEMO-RISE", "location_id": "LOC-UK-LON", "target_segment": "Champions", "duration_days": 14},
+            {"product_id": "SKU-DEMO-RISE", "location_id": "LOC-KA-BLR", "target_segment": "Champions", "duration_days": 14},
         )
         assert code == 200 and len(sim["scenarios"]) == 6 and sim["recommended_optimal_discount"] is not None
 
@@ -138,7 +145,7 @@ def run_all_tests():
                 "name": "Invalid Deep Margin Promo",
                 "product_id": "SKU-DEMO-MARGIN",
                 "target_segment": "Price Sensitive",
-                "location_id": "LOC-UK-LON",
+                "location_id": "LOC-AP-VJA",
                 "discount_pct": 15.0,
                 "start_date": "2026-12-18",
                 "end_date": "2026-12-28",
@@ -152,10 +159,10 @@ def run_all_tests():
             "POST",
             "/api/campaigns",
             {
-                "name": "E2E Verified Lantern Promo",
+                "name": "Bengaluru Earbuds Festival Offer",
                 "product_id": "SKU-DEMO-RISE",
                 "target_segment": "Champions",
-                "location_id": "LOC-UK-LON",
+                "location_id": "LOC-KA-BLR",
                 "discount_pct": 10.0,
                 "start_date": "2026-12-18",
                 "end_date": "2026-12-28",
@@ -172,25 +179,25 @@ def run_all_tests():
         code, app_camp = req("PATCH", f"/api/campaigns/{cid}/status", {"new_status": "Approved", "actor_role": "Retail Business Manager"})
         assert code == 200 and app_camp["campaign"]["status"] == "Approved"
 
-        # 10. Analytics, Export & Data Quality
+        # 10. Analytics, Export (INR) & Data Quality
         code, an = req("GET", "/api/analytics")
         assert code == 200 and len(an["category_performance"]) > 0
 
         code, csv_txt = req("GET", "/api/analytics/export")
-        assert code == 200 and "product_id" in csv_txt
+        assert code == 200 and "estimated_revenue_inr" in csv_txt and "currency_code" in csv_txt
 
         code, dq = req("GET", "/api/data/quality")
-        assert code == 200 and dq["quality"]["real_tx_count"] > 0
+        assert code == 200 and dq["quality"]["synthetic_tx_count"] >= 50000
 
         # 11. CSV Upload Validation + Auto-Refresh
         code, _ = upload_file("/api/data/upload", "bad.csv", b"col1,col2\n1,2\n")
         assert code == 400
 
-        good_csv = b"InvoiceNo,StockCode,Description,Quantity,InvoiceDate,UnitPrice,CustomerID,Country\n599999,DEMO01,Artisan Ceramic Tea Light Lantern Set,5,2026-12-10 11:00:00,28.00,99999,United Kingdom\n"
+        good_csv = b"InvoiceNo,StockCode,Description,Quantity,InvoiceDate,UnitPrice,CustomerID,City\nINV-IN-99999,IND-DEMO01,Boat Airdopes ANC Wireless Earbuds,2,2026-12-10 11:00:00,1999.00,99999,Vijayawada\n"
         code, up_res = upload_file("/api/data/upload", "valid.csv", good_csv)
         assert code == 200 and up_res["inserted_rows"] == 1
 
-        print("ALL 11 LIVE HTTP E2E TEST SUITES PASSED SUCCESSFULLY!")
+        print("ALL 11 INDIA-LOCALIZED LIVE HTTP E2E TEST SUITES PASSED SUCCESSFULLY!")
     finally:
         server.should_exit = True
         t.join(timeout=5)

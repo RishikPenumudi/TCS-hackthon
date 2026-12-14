@@ -2,13 +2,13 @@ import React, { useEffect, useState } from 'react';
 import { CheckCircle2, ShieldAlert, Sliders } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { api } from '../services/api';
-import { Card, ErrorBanner, InfoBanner, LoadingState, fmtCurrency, fmtCurrencyPrecise } from '../components/ui';
+import { Card, ErrorBanner, InfoBanner, LoadingState, fmtCurrency, fmtCurrencyPrecise, fmtInrAxis } from '../components/ui';
 
 export const SimulatorPage: React.FC<{ initialContext?: any }> = ({ initialContext }) => {
   const [products, setProducts] = useState<any[]>([]);
   const [locations, setLocations] = useState<any[]>([]);
   const [productId, setProductId] = useState('SKU-DEMO-RISE');
-  const [locationId, setLocationId] = useState('LOC-UK-LON');
+  const [locationId, setLocationId] = useState('LOC-KA-BLR');
   const [targetSegment, setTargetSegment] = useState('Champions');
   const [durationDays, setDurationDays] = useState(14);
   const [simResult, setSimResult] = useState<any>(null);
@@ -153,11 +153,11 @@ export const SimulatorPage: React.FC<{ initialContext?: any }> = ({ initialConte
                 <BarChart data={simResult.scenarios}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                   <XAxis dataKey="discount_pct" tickFormatter={(v) => `${v}%`} tick={{ fontSize: 11 }} />
-                  <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => `£${v}`} />
+                  <YAxis tick={{ fontSize: 11 }} tickFormatter={fmtInrAxis} />
                   <Tooltip formatter={(v: any) => fmtCurrency(Number(v))} />
                   <Legend />
-                  <Bar dataKey="estimated_revenue" name="Modeled Revenue (£)" fill="#4f46e5" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="estimated_profit" name="Modeled Gross Profit (£)" fill="#10b981" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="estimated_revenue" name="Modeled Revenue (INR)" fill="#4f46e5" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="estimated_profit" name="Modeled Gross Profit (INR)" fill="#10b981" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
